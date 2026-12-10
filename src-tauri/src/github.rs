@@ -1119,7 +1119,7 @@ pub async fn fetch_notifications_with(
                 number,
                 title: n.subject.title,
                 url,
-                updated_at: n.updated_at.to_rfc3339(),
+                updated_at: n.updated_at.to_string(),
             }
         })
         .collect();
