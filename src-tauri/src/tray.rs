@@ -36,14 +36,14 @@ static BADGE_ICON_BYTES: OnceLock<Vec<u8>> = OnceLock::new();
 #[cfg(target_os = "macos")]
 static SIGNED_OUT_ICON_BYTES: OnceLock<Vec<u8>> = OnceLock::new();
 
-// Caches (count, has_unread, signed_out) as last pushed to the tray. `set_icon`
-// in Tauri v2 resets icon_as_template, and the re-apply is visible as a small
-// flicker, so we only touch the tray when something actually changed.
+// Caches (count, has_unread, signed_out) as last pushed to the tray. Swapping
+// the icon is visible as a small flicker, so we only touch the tray when
+// something actually changed.
 #[cfg(target_os = "macos")]
 static PREV_TRAY: OnceLock<Mutex<Option<(u32, bool, bool)>>> = OnceLock::new();
 
 /// Overlay a red filled circle in the upper-right corner of the base PNG
-/// and re-encode. Used only on macOS: paired with `set_icon_as_template(false)`
+/// and re-encode. Used only on macOS: drawn via plain `set_icon` (non-template)
 /// so the red renders as red regardless of menubar dark/light mode. The
 /// original silhouette is preserved — the badge may overlap it slightly at
 /// the edge, which reads like a mac-native notification dot.
@@ -126,9 +126,9 @@ pub fn set_tray_badge(count: u32, has_unread: bool, signed_out: bool, app: tauri
         let _ = tray.set_title(title);
 
         if prev_variant != Some((has_unread, signed_out)) {
-            // Order matters: set_icon resets icon_as_template in Tauri v2
-            // (see tauri-apps/tauri#6527), so re-apply the template flag
-            // after swapping the icon. signed_out > unread > normal.
+            // set_icon_templated swaps the icon and the template flag in one
+            // call; plain set_icon draws it as a regular (colored) image.
+            // signed_out > unread > normal.
             let (icon_bytes, as_template): (Option<&[u8]>, bool) = if signed_out {
                 (SIGNED_OUT_ICON_BYTES.get().map(Vec::as_slice), false)
             } else if has_unread {
@@ -139,12 +139,15 @@ pub fn set_tray_badge(count: u32, has_unread: bool, signed_out: bool, app: tauri
             if let Some(bytes) = icon_bytes {
                 match Image::from_bytes(bytes) {
                     Ok(image) => {
-                        let _ = tray.set_icon(Some(image));
+                        let _ = if as_template {
+                            tray.set_icon_templated(Some(image))
+                        } else {
+                            tray.set_icon(Some(image))
+                        };
                     }
                     Err(err) => eprintln!("[eir] tray icon decode failed: {err}"),
                 }
             }
-            let _ = tray.set_icon_as_template(as_template);
         }
 
         *prev_guard = Some(next);
@@ -374,12 +377,12 @@ pub fn setup(app: &App) -> tauri::Result<()> {
     }
 
     let tray_icon = Image::from_bytes(TRAY_ICON_BYTES)?;
-    let builder = TrayIconBuilder::with_id(TRAY_ID).icon(tray_icon);
-
     // Template mode is a macOS concept (NSImage tinting to match menubar
     // appearance). Other platforms render the icon as-is.
     #[cfg(target_os = "macos")]
-    let builder = builder.icon_as_template(true);
+    let builder = TrayIconBuilder::with_id(TRAY_ID).icon_templated(tray_icon);
+    #[cfg(not(target_os = "macos"))]
+    let builder = TrayIconBuilder::with_id(TRAY_ID).icon(tray_icon);
 
     builder
         .menu(&menu)
